@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JARVIS Face Training Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #1a1a1a;
+            color: white;
+        }
+        .container {
+            background: #2a2a2a;
+            padding: 20px;
+            border-radius: 10px;
+            margin: 20px 0;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+        }
+        .progress {
+            width: 100%;
+            height: 20px;
+            background: #444;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px 0;
+        }
+        .progress-bar {
+            height: 100%;
+            background: #007bff;
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+        }
+        .success { background: #28a745; }
+        .error { background: #dc3545; }
+        .info { background: #17a2b8; }
+        .warning { background: #ffc107; color: #000; }
+    </style>
+</head>
+<body>
+    <h1>🤖 JARVIS Face Training Test</h1>
+    
+    <div class="container">
+        <h2>Step 1: Load Face Recognition Models</h2>
+        <button id="loadModels">Load Models</button>
+        <div id="modelStatus" class="status info" style="display: none;">Loading models...</div>
+    </div>
+
+    <div class="container">
+        <h2>Step 2: Train on Available Images</h2>
+        <p>Available training images: img-1.jpg, img-2.jpg, img-3.jpg, img-4.jpg, img-5.jpg, img-6.jpg, img-7.jpg</p>
+        <button id="startTraining" disabled>Start Training</button>
+        <button id="clearTraining">Clear Training</button>
+        
+        <div class="progress" id="trainingProgress" style="display: none;">
+            <div class="progress-bar" id="progressBar"></div>
+        </div>
+        
+        <div id="trainingStatus" class="status info" style="display: none;"></div>
+    </div>
+
+    <div class="container">
+        <h2>Step 3: Test Face Recognition</h2>
+        <button id="startCamera" disabled>Start Camera</button>
+        <button id="stopCamera" disabled>Stop Camera</button>
+        
+        <video id="video" width="640" height="480" autoplay muted style="display: none; margin: 10px 0;"></video>
+        <canvas id="canvas" width="640" height="480" style="display: none; margin: 10px 0;"></canvas>
+        
+        <div id="cameraStatus" class="status info" style="display: none;"></div>
+    </div>
+
+    <div class="container">
+        <h2>Training Results</h2>
+        <div id="trainingResults"></div>
+    </div>
+
+    <script type="module">
+        import * as faceapi from './node_modules/face-api.js/dist/face-api.esm.js';
+
+        let isModelsLoaded = false;
+        let isTraining = false;
+        let trainedFaces = [];
+        let recognitionInterval = null;
+
+        // DOM elements
+        const loadModelsBtn = document.getElementById('loadModels');
+        const startTrainingBtn = document.getElementById('startTraining');
+        const clearTrainingBtn = document.getElementById('clearTraining');
+        const startCameraBtn = document.getElementById('startCamera');
+        const stopCameraBtn = document.getElementById('stopCamera');
+        
+        const modelStatus = document.getElementById('modelStatus');
+        const trainingStatus = document.getElementById('trainingStatus');
+        const cameraStatus = document.getElementById('cameraStatus');
+        const trainingProgress = document.getElementById('trainingProgress');
+        const progressBar = document.getElementById('progressBar');
+        const trainingResults = document.getElementById('trainingResults');
+
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+
+        // Load models
+        loadModelsBtn.addEventListener('click', async () => {
+            try {
+                loadModelsBtn.disabled = true;
+                modelStatus.style.display = 'block';
+                modelStatus.className = 'status info';
+                modelStatus.textContent = 'Loading face recognition models...';
+
+                await Promise.all([
+                    faceapi.nets.ssdMobilenetv1.loadFromUri('/models'),
+                    faceapi.nets.faceLandmark68Net.loadFromUri('/models'),
+                    faceapi.nets.faceRecognitionNet.loadFromUri('/models')
+                ]);
+
+                isModelsLoaded = true;
+                modelStatus.className = 'status success';
+                modelStatus.textContent = 'Models loaded successfully!';
+                startTrainingBtn.disabled = false;
+
+            } catch (error) {
+                console.error('Failed to load models:', error);
+                modelStatus.className = 'status error';
+                modelStatus.textContent = `Failed to load models: ${error.message}`;
+                loadModelsBtn.disabled = false;
+            }
+        });
+
+        // Start training
+        startTrainingBtn.addEventListener('click', async () => {
+            if (isTraining) return;
+
+            try {
+                isTraining = true;
+                startTrainingBtn.disabled = true;
+                trainingProgress.style.display = 'block';
+                trainingStatus.style.display = 'block';
+                trainingStatus.className = 'status info';
+                trainingStatus.textContent = 'Starting training...';
+
+                const imageNames = ['img-1.jpg', 'img-2.jpg', 'img-3.jpg', 'img-4.jpg', 'img-5.jpg', 'img-6.jpg', 'img-7.jpg'];
+                trainedFaces = [];
+
+                for (let i = 0; i < imageNames.length; i++) {
+                    const imageName = imageNames[i];
+                    trainingStatus.textContent = `Training on ${imageName} (${i + 1}/${imageNames.length})...`;
+                    
+                    try {
+                        const img = await loadImage(`/${imageName}`);
+                        const detection = await faceapi.detectSingleFace(img)
+                            .withFaceLandmarks()
+                            .withFaceDescriptor();
+
+                        if (detection) {
+                            trainedFaces.push({
+                                descriptor: detection.descriptor,
+                                imageName: imageName,
+                                confidence: detection.detection.score
+                            });
+                            console.log(`Trained on ${imageName}`);
+                        } else {
+                            console.warn(`No face detected in ${imageName}`);
+                        }
+
+                        // Update progress
+                        const progress = ((i + 1) / imageNames.length) * 100;
+                        progressBar.style.width = progress + '%';
+
+                    } catch (error) {
+                        console.error(`Error training on ${imageName}:`, error);
+                    }
+                }
+
+                trainingStatus.className = 'status success';
+                trainingStatus.textContent = `Training complete! Trained on ${trainedFaces.length} faces.`;
+                startCameraBtn.disabled = false;
+                
+                updateTrainingResults();
+
+            } catch (error) {
+                console.error('Training failed:', error);
+                trainingStatus.className = 'status error';
+                trainingStatus.textContent = `Training failed: ${error.message}`;
+            } finally {
+                isTraining = false;
+                startTrainingBtn.disabled = false;
+            }
+        });
+
+        // Clear training
+        clearTrainingBtn.addEventListener('click', () => {
+            trainedFaces = [];
+            trainingResults.innerHTML = '';
+            startCameraBtn.disabled = true;
+            trainingStatus.style.display = 'none';
+            trainingProgress.style.display = 'none';
+            progressBar.style.width = '0%';
+        });
+
+        // Start camera
+        startCameraBtn.addEventListener('click', async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+                video.style.display = 'block';
+                canvas.style.display = 'block';
+                
+                startCameraBtn.disabled = true;
+                stopCameraBtn.disabled = false;
+                cameraStatus.style.display = 'block';
+                cameraStatus.className = 'status success';
+                cameraStatus.textContent = 'Camera started. Face recognition active.';
+
+                // Start face recognition
+                startFaceRecognition();
+
+            } catch (error) {
+                console.error('Failed to start camera:', error);
+                cameraStatus.className = 'status error';
+                cameraStatus.textContent = `Camera error: ${error.message}`;
+            }
+        });
+
+        // Stop camera
+        stopCameraBtn.addEventListener('click', () => {
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+                video.style.display = 'none';
+                canvas.style.display = 'none';
+            }
+            
+            if (recognitionInterval) {
+                clearInterval(recognitionInterval);
+                recognitionInterval = null;
+            }
+
+            startCameraBtn.disabled = false;
+            stopCameraBtn.disabled = true;
+            cameraStatus.style.display = 'none';
+        });
+
+        // Load image helper
+        function loadImage(src) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
+                img.src = src;
+            });
+        }
+
+        // Start face recognition
+        function startFaceRecognition() {
+            recognitionInterval = setInterval(async () => {
+                try {
+                    const detections = await faceapi.detectAllFaces(video)
+                        .withFaceLandmarks()
+                        .withFaceDescriptors();
+
+                    if (detections.length > 0) {
+                        // Draw detections
+                        const ctx = canvas.getContext('2d');
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        
+                        const displaySize = { width: video.videoWidth, height: video.videoHeight };
+                        const resizedDetections = faceapi.resizeResults(detections, displaySize);
+                        faceapi.draw.drawDetections(canvas, resizedDetections);
+                        faceapi.draw.drawFaceLandmarks(canvas, resizedDetections);
+
+                        // Check for matches
+                        for (const detection of detections) {
+                            const bestMatch = findBestMatch(detection.descriptor);
+                            if (bestMatch) {
+                                console.log(`Match found! Similarity: ${(bestMatch.similarity * 100).toFixed(1)}%`);
+                                cameraStatus.className = 'status success';
+                                cameraStatus.textContent = `Face recognized! Similarity: ${(bestMatch.similarity * 100).toFixed(1)}%`;
+                            } else {
+                                cameraStatus.className = 'status warning';
+                                cameraStatus.textContent = 'Unknown face detected';
+                            }
+                        }
+                    } else {
+                        cameraStatus.className = 'status info';
+                        cameraStatus.textContent = 'No face detected';
+                    }
+
+                } catch (error) {
+                    console.error('Face recognition error:', error);
+                }
+            }, 100);
+        }
+
+        // Find best match
+        function findBestMatch(faceDescriptor, threshold = 0.6) {
+            if (trainedFaces.length === 0) return null;
+
+            let bestMatch = null;
+            let bestDistance = Infinity;
+
+            for (const trainedFace of trainedFaces) {
+                const distance = faceapi.euclideanDistance(faceDescriptor, trainedFace.descriptor);
+                
+                if (distance < bestDistance && distance < threshold) {
+                    bestDistance = distance;
+                    bestMatch = {
+                        ...trainedFace,
+                        distance: distance,
+                        similarity: 1 - distance
+                    };
+                }
+            }
+
+            return bestMatch;
+        }
+
+        // Update training results display
+        function updateTrainingResults() {
+            trainingResults.innerHTML = `
+                <h3>Trained Faces: ${trainedFaces.length}</h3>
+                <ul>
+                    ${trainedFaces.map(face => `
+                        <li>
+                            <strong>${face.imageName}</strong> - 
+                            Confidence: ${(face.confidence * 100).toFixed(1)}%
+                        </li>
+                    `).join('')}
+                </ul>
+            `;
+        }
+    </script>
+</body>
+</html>
